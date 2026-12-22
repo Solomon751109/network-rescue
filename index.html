@@ -1,0 +1,177 @@
+<!doctype html><html lang="zh-Hant"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>網路救援大師 V1.4</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="網路救援大師"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name=theme-color content="#0B1426">
+<style>
+:root{color-scheme:dark;
+/* Midnight Aurora Theme */
+--bg-main:#0B1426;--bg-board:#101D32;--tile-default:#192B42;--tile-connected:#103B40;
+--fiber-off:#71869E;--fiber-on:#48DFC3;--fiber-glow:rgba(72,223,195,.25);
+--firewall-bg:#402637;--firewall-border:#F0808B;--fixed-border:#849BB5;
+--power-core:#FFD166;--city-dark:#293E58;--city-light:#FFD9A0;
+--success:#B69AFF;--star-gold:#FFDA85;
+--text-primary:#E6EDF7;--text-secondary:#9BAFC6;--button-bg:#223751}
+body{background:radial-gradient(ellipse at top,var(--bg-board),var(--bg-main) 70%);min-height:100vh;margin:auto;width:min(92vw,470px);color:var(--text-primary);font:16px system-ui;text-align:center;-webkit-tap-highlight-color:transparent}
+header,footer,section{display:flex;align-items:center;justify-content:space-between;gap:9px}header{padding-top:22px}small,b{color:var(--fiber-on);letter-spacing:2px}h1{font-size:24px;margin:2px 0}header div{text-align:left}header nav{display:flex;gap:6px}
+button{font:inherit;cursor:pointer;border:1px solid var(--city-dark);border-radius:12px;background:var(--button-bg);color:inherit;padding:11px;touch-action:manipulation}button:disabled{opacity:.4}footer button{flex:1}
+#total{color:var(--star-gold)}#record{color:var(--star-gold);font-size:14px}
+main{display:grid;gap:3px;margin:14px 0;padding:8px;background:var(--bg-board);border-radius:18px;box-shadow:0 10px 30px #0004}
+main button{padding:0;aspect-ratio:1;min-width:0;border-radius:9px;background:var(--tile-default);border:0;overflow:hidden;transition:background .2s}
+svg{display:block;width:100%;color:var(--fiber-off);transition:transform .2s cubic-bezier(.3,.7,.4,1),color .2s}
+main .on{background:var(--tile-connected)}.on svg{color:var(--fiber-on);filter:drop-shadow(0 0 4px var(--fiber-glow))}
+#msg.won{color:var(--success);font-weight:bold}p{color:var(--text-secondary);font-size:14px}
+#city{display:flex;align-items:end;gap:1%;height:68px;border-bottom:2px solid var(--city-dark);margin-bottom:15px}i{flex:1;background:repeating-linear-gradient(var(--city-dark) 0 4px,var(--button-bg) 4px 9px);border-radius:3px 3px 0 0}i.lit{background:repeating-linear-gradient(var(--city-light) 0 4px,var(--tile-connected) 4px 9px);box-shadow:0 0 10px #FFD9A033}
+#next{background:var(--success);color:var(--bg-main);font-weight:bold;width:100%;margin-top:12px}
+dialog{background:var(--bg-board);color:var(--text-primary);border:1px solid var(--fixed-border);border-radius:18px;width:min(80vw,370px)}#levels{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:16px 0}
+main .fixed{position:relative;box-shadow:inset 0 0 0 2px var(--fixed-border)}.fixed::after{content:'';position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--fixed-border)}
+main .wall{background:var(--firewall-bg);box-shadow:inset 0 0 0 3px var(--firewall-border)}.wall::after{background:var(--firewall-border);top:7px;right:7px}
+#modes{display:flex;gap:6px;margin-bottom:10px}#modes button{flex:1}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+@media (prefers-reduced-motion:reduce){svg{transition:color .2s}}
+html{background:var(--bg-main)}body{box-sizing:border-box;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 12px)}
+</style>
+<header><div><small>NETWORK RESCUE</small><h1>網路救援大師</h1></div><nav><button onclick="picker.showModal()">城市地圖</button><button id=mute onclick="toggleMute()"></button></nav></header>
+<div id=city></div><section><strong id=stage></strong><span id=record></span><b id=count></b></section>
+<main id=grid></main><section><span id=steps></span><span id=total></span></section>
+<p id=msg aria-live=polite></p><footer><button onclick="load(...current)">↻ 重來</button><button onclick="undo()">↶ 復原</button><button onclick="hint()">✧ 提示</button></footer><button hidden id=next onclick="goNext()"></button>
+<dialog id=picker>城市修復進度<div id=levels></div><div id=modes><button id=dailyBtn onclick="picker.close();startDaily()"></button><button id=endlessBtn onclick="picker.close();startEndless()"></button></div><button onclick="picker.close()">回到遊戲</button></dialog>
+<canvas id=fx></canvas>
+<script>
+let k,n,a,sol,hist,won,seed,used,angle,live,score=Array(20).fill(0),bests=Array(20).fill(0),muted=false,ac,raf,mode,current,wall,day,runs=0,daily={last:'',streak:0}
+try{score=JSON.parse(localStorage.rescue20)||score}catch{}
+try{bests=JSON.parse(localStorage.rescueBest)||bests}catch{}
+try{daily=JSON.parse(localStorage.rescueDaily)||daily}catch{}
+try{muted=localStorage.rescueMute==='1'}catch{}
+const save=(key,v)=>{try{localStorage[key]=v}catch{}}
+
+/* 關卡生成：與 V1.0 相同，請勿更動亂數呼叫順序 */
+const rand=m=>((seed=seed*16807%2147483647)%m),rot=x=>(x*2%16)|(x>>3)
+function near(i,d){return [i-n,i%n===n-1?-1:i+1,i+n,i%n?i-1:-1][d]}
+function start(l){k=l;runs=0;load('level',103+l*719,3+Math.floor(l/5),2+l*2,l===0)}
+function load(m,s,size,mix,easy){
+ current=[m,s,size,mix,easy];mode=m;seed=s;n=size;sol=Array(n*n).fill(0)
+ let seen=[0]
+ while(seen.length<n*n){
+ let i=seen[rand(seen.length)],d=rand(4),j=near(i,d)
+ if(j<0||j>=n*n||seen.includes(j))continue
+ seen.push(j);sol[i]|=1<<d;sol[j]|=1<<((d+2)%4)}
+ a=sol.slice();let ids=a.map((_,i)=>i).filter(i=>i&&a[i]!=15)
+ for(let t=0;t<Math.min(mix,n*n-1)&&ids.length;t++){
+ let i=ids.splice(rand(ids.length),1)[0];do{a[i]=rot(a[i])}while(a[i]===sol[i]||(easy&&rot(a[i])!==sol[i]))}
+ /* 防火牆：打亂完成後才抽選，不影響原本的亂數順序 */
+ wall=new Set()
+ if(mode==='level'&&k>=10){
+  const pool=a.map((_,i)=>i).filter(i=>i&&sol[i]!==15)
+  while(wall.size<(k<15?1:2)&&pool.length){const i=pool.splice(rand(pool.length),1)[0];wall.add(i);a[i]=sol[i]}}
+ hist=[];used=0;won=false;stopFx();build();draw()}
+
+/* 每日挑戰與無盡模式 */
+const ymd=d=>''+(d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate())
+const yesterday=s=>ymd(new Date(+s.slice(0,4),s.slice(4,6)-1,s.slice(6)-1))
+const streak=()=>{const t=ymd(new Date());return daily.last===t||daily.last===yesterday(t)?daily.streak:0}
+const unlocked=()=>score.every(Boolean)
+function startDaily(){day=ymd(new Date());load('daily',day*48271%2147483647,5,18,false)}
+function startEndless(){if(!unlocked())return;if(mode!=='endless')runs=0;load('endless',1+Math.floor(Math.random()*2147483646),6,30,false)}
+function goNext(){
+ if(mode==='endless')startEndless()
+ else if(mode==='daily')start(Math.max(0,score.indexOf(0)))
+ else if(k===19&&unlocked())startEndless()
+ else start((k+1)%20)}
+
+
+/* 音效 */
+function audio(){
+ if(muted)return null
+ try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume()}catch{}
+ return ac}
+function tone(f,end,dur,type='sine',vol=.08,delay=0){
+ const c=audio();if(!c)return
+ const t=c.currentTime+delay,o=c.createOscillator(),g=c.createGain()
+ o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(end,t+dur)
+ g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.008);g.gain.exponentialRampToValueAtTime(.0001,t+dur)
+ o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+dur+.02)}
+const sfx={
+ turn:()=>tone(420,210,.07,'triangle',.11),
+ power:()=>tone(540,1080,.14,'sine',.07,.08),
+ locked:()=>tone(110,60,.18,'square',.07),
+ win:()=>[523,659,784,1047].forEach((f,i)=>tone(f,f,i<3?.18:.5,'triangle',.11,.2+i*.11))}
+function toggleMute(){muted=!muted;save('rescueMute',muted?'1':'0');if(muted&&ac){ac.close();ac=null}showMute();if(!muted)sfx.power()}
+function showMute(){mute.textContent=muted?'🔇':'🔊';mute.setAttribute('aria-label',muted?'開啟音效':'關閉音效');mute.setAttribute('aria-pressed',muted)}
+
+/* 操作 */
+const isFixed=i=>!i||a[i]===15||wall.has(i)
+function move(i,isHint=false){
+ if(won||i<0||i>=a.length)return
+ if(isFixed(i)){
+  if(!matchMedia('(prefers-reduced-motion:reduce)').matches)grid.children[i].animate([0,-4,4,-3,3,0].map(x=>({transform:'translateX('+x+'px)'})),280)
+  sfx.locked();return}
+ const old=a[i];let turns=0
+ do{a[i]=rot(a[i]);turns++}while(isHint&&a[i]!==sol[i]&&turns<4)
+ if(isHint)used++
+ hist.push([i,old,turns]);angle[i]+=90*turns
+ try{navigator.vibrate&&navigator.vibrate(12)}catch{}
+ sfx.turn();draw(true)}
+function undo(){
+ if(won||!hist.length)return
+ const [i,v,turns]=hist.pop();a[i]=v;angle[i]-=90*turns;sfx.turn();draw(true)}
+function hint(){const i=a.findIndex((v,i)=>i>0&&v!==sol[i]);if(i>0)move(i,true)}
+
+/* 畫面：格子只建立一次，之後只改角度與顏色，旋轉動畫才會生效 */
+function build(){
+ angle=Array(a.length).fill(0);live=null
+ grid.style.gridTemplateColumns='repeat('+n+',1fr)'
+ grid.innerHTML=a.map((v,i)=>'<button onclick="move('+i+')"><svg viewBox="0 0 100 100"><path stroke="currentColor" stroke-width="11" fill="none" d="'+['M50 50V0','M50 50H100','M50 50V100','M50 50H0'].filter((_,d)=>v&(1<<d)).join(' ')+'"/>'+(i?'<circle cx="50" cy="50" r="'+((v&(v-1))?9:16)+'" stroke="currentColor" stroke-width="6" style="fill:var(--bg-main)"/>':'<circle cx="50" cy="50" r="26" style="fill:var(--power-core)"/><path style="fill:var(--bg-main)" d="M56 29L35 54H48L44 71L65 45H52Z"/>')+'</svg></button>').join('')}
+function draw(moved){
+ const prev=live;live=new Set([0])
+ for(let i of live)for(let d=0;d<4;d++){const j=near(i,d);if(j>=0&&j<a.length&&a[i]&(1<<d)&&a[j]&(1<<((d+2)%4)))live.add(j)}
+ won=live.size===a.length
+ if(won&&moved){
+  if(mode==='endless')runs++
+  if(mode==='daily'&&day>daily.last){daily={last:day,streak:daily.last===yesterday(day)?daily.streak+1:1};save('rescueDaily',JSON.stringify(daily))}}
+ if(won&&mode==='level'){
+  score[k]=Math.max(score[k],Math.max(1,3-used));save('rescue20',JSON.stringify(score))
+  if(!used&&hist.length&&(!bests[k]||hist.length<bests[k])){bests[k]=hist.length;save('rescueBest',JSON.stringify(bests))}}
+ ;[...grid.children].forEach((b,i)=>{
+  b.className=(live.has(i)?'on':'')+(isFixed(i)?' fixed':'')+(wall.has(i)?' wall':'')
+  b.firstChild.style.transform='rotate('+angle[i]+'deg)'
+  b.setAttribute('aria-label','格子 '+(i+1)+(live.has(i)?'，已通電':'，未通電')+(isFixed(i)?'，已鎖定':''))})
+ stage.textContent=mode==='daily'?'每日挑戰 '+day.slice(4,6)+'/'+day.slice(6):mode==='endless'?'無盡模式 6×6':'第 '+(k+1)+' 關 · '+['海港住宅區','星光校園','中央商圈','雲端園區'][Math.floor(k/5)]
+ record.textContent=mode==='daily'?'連勝 '+streak()+' 天':mode==='endless'?'本次過 '+runs+' 關':'最佳 '+(bests[k]?bests[k]+' 步':'—')
+ count.textContent='連線 '+live.size+' / '+a.length
+ steps.textContent='操作 '+hist.length+' 步';total.textContent='⭐ '+score.reduce((x,y)=>x+y,0)+' / 60'
+ const stars='★'.repeat(Math.max(1,3-used))
+ msg.textContent=won?(mode==='level'?'修復成功！'+stars+'　已點亮 '+score.filter(Boolean).length+' 棟建築':mode==='daily'?'今日救援完成！連勝 '+streak()+' 天':'修復成功！繼續下一座網路'):wall.size?'紅框是防火牆，已固定在正確方向。':'點一下順時針轉 90°，從黃色閃電接通所有格子。'
+ msg.className=won?'won':'';next.hidden=!won;next.textContent=mode==='endless'?'下一個隨機關卡 →':mode==='daily'?'回到主線關卡':k<19?'前往第 '+(k+2)+' 關 →':unlocked()?'進入無盡模式 →':'回到第 1 關'
+ dailyBtn.textContent='每日挑戰（連勝 '+streak()+'）';endlessBtn.textContent=unlocked()?'無盡模式':'🔒 無盡模式';endlessBtn.disabled=!unlocked()
+ city.innerHTML=score.map((s,i)=>'<i class="'+(s?'lit':'')+'" style="height:'+(18+i*37%49)+'px"></i>').join('')
+ levels.innerHTML=score.map((s,i)=>'<button '+(i&&!score[i-1]?'disabled':'')+' onclick="picker.close();start('+i+')">'+(i+1)+'<br><small style="font-size:9px;letter-spacing:0">'+('★'.repeat(s)||'·')+'</small></button>').join('')
+ if(moved){
+  if(won){sfx.win();celebrate()}
+  else if(prev&&[...live].some(i=>!prev.has(i)))sfx.power()}}
+
+/* 過關：城市光束與粒子 */
+function stopFx(){cancelAnimationFrame(raf);fx.getContext('2d').clearRect(0,0,fx.width,fx.height)}
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim()
+function celebrate(){
+ if(matchMedia('(prefers-reduced-motion:reduce)').matches)return
+ stopFx()
+ const g=fx.getContext('2d'),W=fx.width=innerWidth,H=fx.height=innerHeight,y=city.getBoundingClientRect().bottom
+ const xs=[...city.children].filter((_,i)=>score[i]).map(e=>{const r=e.getBoundingClientRect();return r.left+r.width/2})
+ const dots=Array.from({length:90},(_,i)=>{const q=Math.random()*6.283,s=60+Math.random()*220
+  return {x:W/2,y:H*.42,vx:Math.cos(q)*s,vy:Math.sin(q)*s-110,c:[css('--success'),css('--star-gold'),css('--fiber-on')][i%3]}})
+ let t0
+ const frame=now=>{
+  t0=t0||now;const t=(now-t0)/1000,fade=Math.max(0,1-t/1.8)
+  g.clearRect(0,0,W,H);if(!fade)return
+  const beam=g.createLinearGradient(0,y,0,0);beam.addColorStop(0,css('--city-light'));beam.addColorStop(1,css('--city-light')+'00')
+  g.globalAlpha=fade*.4;g.fillStyle=beam
+  xs.forEach((x,i)=>{const sway=Math.sin(t*3+i)*24;g.beginPath();g.moveTo(x-3,y);g.lineTo(x+sway-14,0);g.lineTo(x+sway+14,0);g.lineTo(x+3,y);g.fill()})
+  g.globalAlpha=fade
+  dots.forEach(p=>{g.fillStyle=p.c;g.fillRect(p.x+p.vx*t,p.y+p.vy*t+180*t*t,5,5)})
+  raf=requestAnimationFrame(frame)}
+ raf=requestAnimationFrame(frame)}
+
+showMute();start(Math.max(0,score.indexOf(0)))
+
+if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW 註冊失敗',e)))
+</script></html>
