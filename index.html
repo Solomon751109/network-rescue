@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-Hant"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>網路救援大師 V1.4</title>
+<!doctype html><html lang="zh-Hant"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><title>網路救援大師 V2.0</title>
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="網路救援大師"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name=theme-color content="#0B1426">
@@ -29,18 +29,24 @@ main .wall{background:var(--firewall-bg);box-shadow:inset 0 0 0 3px var(--firewa
 #fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 @media (prefers-reduced-motion:reduce){svg{transition:color .2s}}
 html{background:var(--bg-main)}body{box-sizing:border-box;padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 12px)}
+#modes{flex-wrap:wrap}#modes button{flex:1 1 40%}main button{position:relative}
+main .on[data-s]::before{content:attr(data-s);position:absolute;left:3px;bottom:2px;font-size:11px;color:var(--star-gold);z-index:1}
+#share{width:100%;margin-top:8px}
 </style>
 <header><div><small>NETWORK RESCUE</small><h1>網路救援大師</h1></div><nav><button onclick="picker.showModal()">城市地圖</button><button id=mute onclick="toggleMute()"></button></nav></header>
 <div id=city></div><section><strong id=stage></strong><span id=record></span><b id=count></b></section>
 <main id=grid></main><section><span id=steps></span><span id=total></span></section>
-<p id=msg aria-live=polite></p><footer><button onclick="load(...current)">↻ 重來</button><button onclick="undo()">↶ 復原</button><button onclick="hint()">✧ 提示</button></footer><button hidden id=next onclick="goNext()"></button>
-<dialog id=picker>城市修復進度<div id=levels></div><div id=modes><button id=dailyBtn onclick="picker.close();startDaily()"></button><button id=endlessBtn onclick="picker.close();startEndless()"></button></div><button onclick="picker.close()">回到遊戲</button></dialog>
+<p id=msg aria-live=polite></p><footer><button onclick="restart()">↻ 重來</button><button onclick="undo()">↶ 復原</button><button onclick="hint()">✧ 提示</button></footer><button hidden id=next onclick="goNext()"></button>
+<button hidden id=share onclick="copyResult()">複製戰績</button>
+<dialog id=picker>城市修復進度<div id=levels></div><div id=modes><button onclick="picker.close();startRush()">⏱ 限時搶修 60 秒</button><button onclick="picker.close();startRelay()">◎ 中繼模式</button><button id=dailyBtn onclick="picker.close();startDaily()"></button><button id=endlessBtn onclick="picker.close();startEndless()"></button></div><button onclick="picker.close()">回到遊戲</button></dialog>
 <canvas id=fx></canvas>
 <script>
-let k,n,a,sol,hist,won,seed,used,angle,live,score=Array(20).fill(0),bests=Array(20).fill(0),muted=false,ac,raf,mode,current,wall,day,runs=0,daily={last:'',streak:0}
+let k,n,a,sol,hist,won,seed,used,angle,live,score=Array(20).fill(0),bests=Array(20).fill(0),muted=false,ac,raf,mode,current,wall,day,runs=0,daily={last:'',streak:0},par,relays=new Set(),crowns=Array(20).fill(0),rushBest=0,over=false,deadline,tick,pending
 try{score=JSON.parse(localStorage.rescue20)||score}catch{}
 try{bests=JSON.parse(localStorage.rescueBest)||bests}catch{}
 try{daily=JSON.parse(localStorage.rescueDaily)||daily}catch{}
+try{crowns=JSON.parse(localStorage.rescuePar)||crowns}catch{}
+try{rushBest=+localStorage.rescueRush||0}catch{}
 try{muted=localStorage.rescueMute==='1'}catch{}
 const save=(key,v)=>{try{localStorage[key]=v}catch{}}
 
@@ -49,7 +55,8 @@ const rand=m=>((seed=seed*16807%2147483647)%m),rot=x=>(x*2%16)|(x>>3)
 function near(i,d){return [i-n,i%n===n-1?-1:i+1,i+n,i%n?i-1:-1][d]}
 function start(l){k=l;runs=0;load('level',103+l*719,3+Math.floor(l/5),2+l*2,l===0)}
 function load(m,s,size,mix,easy){
- current=[m,s,size,mix,easy];mode=m;seed=s;n=size;sol=Array(n*n).fill(0)
+ if(m!=='rush')stopRush()
+ over=false;current=[m,s,size,mix,easy];mode=m;seed=s;n=size;sol=Array(n*n).fill(0)
  let seen=[0]
  while(seen.length<n*n){
  let i=seen[rand(seen.length)],d=rand(4),j=near(i,d)
@@ -63,90 +70,43 @@ function load(m,s,size,mix,easy){
  if(mode==='level'&&k>=10){
   const pool=a.map((_,i)=>i).filter(i=>i&&sol[i]!==15)
   while(wall.size<(k<15?1:2)&&pool.length){const i=pool.splice(rand(pool.length),1)[0];wall.add(i);a[i]=sol[i]}}
- hist=[];used=0;won=false;stopFx();build();draw()}
+ /* Par：每格順時針轉回正解的次數總和 */
+ par=a.reduce((sum,v,i)=>{let t=0;while(v!==sol[i]&&t<4){v=rot(v);t++}return sum+t},0)
+ /* 中繼器：沿正解路線，在信號即將耗盡且後面還有節點處放置 */
+ relays=new Set()
+ if(m==='relay'){const q=[[0,-1,3]]
+  for(const [i,p,str] of q)for(let d=0;d<4;d++){const j=near(i,d);if(j>=0&&j<a.length&&j!==p&&sol[i]&(1<<d)){let t=str-1;if(!t&&sol[j]&(sol[j]-1)){relays.add(j);t=3}q.push([j,i,t])}}}
+ hist=[];used=0;won=false;stopFx();build();draw()
+ if(m==='rush'&&won)nextRush()}
 
-/* 每日挑戰與無盡模式 */
-const ymd=d=>''+(d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate())
-const yesterday=s=>ymd(new Date(+s.slice(0,4),s.slice(4,6)-1,s.slice(6)-1))
-const streak=()=>{const t=ymd(new Date());return daily.last===t||daily.last===yesterday(t)?daily.streak:0}
-const unlocked=()=>score.every(Boolean)
-function startDaily(){day=ymd(new Date());load('daily',day*48271%2147483647,5,18,false)}
-function startEndless(){if(!unlocked())return;if(mode!=='endless')runs=0;load('endless',1+Math.floor(Math.random()*2147483646),6,30,false)}
-function goNext(){
- if(mode==='endless')startEndless()
- else if(mode==='daily')start(Math.max(0,score.indexOf(0)))
- else if(k===19&&unlocked())startEndless()
- else start((k+1)%20)}
+/* 信號距離：一般模式無限；中繼模式每段最多 3 格 */
+function flow(){
+ const R=mode==='relay'?3:Infinity,m=new Map([[0,R]]),q=[0]
+ for(const i of q){const str=m.get(i);if(!str)continue
+  for(let d=0;d<4;d++){const j=near(i,d);if(j>=0&&j<a.length&&a[i]&(1<<d)&&a[j]&(1<<((d+2)%4))){const t=relays.has(j)?R:str-1;if(!m.has(j)||t>m.get(j)){m.set(j,t);q.push(j)}}}}
+ return m}
 
-
-/* 音效 */
-function audio(){
- if(muted)return null
- try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state!=='running')ac.resume()}catch{}
- return ac}
-function tone(f,end,dur,type='sine',vol=.08,delay=0){
- const c=audio();if(!c)return
- const t=c.currentTime+delay,o=c.createOscillator(),g=c.createGain()
- o.type=type;o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(end,t+dur)
- g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.008);g.gain.exponentialRampToValueAtTime(.0001,t+dur)
- o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+dur+.02)}
-const sfx={
- turn:()=>tone(420,210,.07,'triangle',.11),
- power:()=>tone(540,1080,.14,'sine',.07,.08),
- locked:()=>tone(110,60,.18,'square',.07),
- win:()=>[523,659,784,1047].forEach((f,i)=>tone(f,f,i<3?.18:.5,'triangle',.11,.2+i*.11))}
-function toggleMute(){muted=!muted;save('rescueMute',muted?'1':'0');if(muted&&ac){ac.close();ac=null}showMute();if(!muted)sfx.power()}
-function showMute(){mute.textContent=muted?'🔇':'🔊';mute.setAttribute('aria-label',muted?'開啟音效':'關閉音效');mute.setAttribute('aria-pressed',muted)}
-
-/* 操作 */
-const isFixed=i=>!i||a[i]===15||wall.has(i)
-function move(i,isHint=false){
- if(won||i<0||i>=a.length)return
- if(isFixed(i)){
-  if(!matchMedia('(prefers-reduced-motion:reduce)').matches)grid.children[i].animate([0,-4,4,-3,3,0].map(x=>({transform:'translateX('+x+'px)'})),280)
-  sfx.locked();return}
- const old=a[i];let turns=0
- do{a[i]=rot(a[i]);turns++}while(isHint&&a[i]!==sol[i]&&turns<4)
- if(isHint)used++
- hist.push([i,old,turns]);angle[i]+=90*turns
- try{navigator.vibrate&&navigator.vibrate(12)}catch{}
- sfx.turn();draw(true)}
-function undo(){
- if(won||!hist.length)return
- const [i,v,turns]=hist.pop();a[i]=v;angle[i]-=90*turns;sfx.turn();draw(true)}
-function hint(){const i=a.findIndex((v,i)=>i>0&&v!==sol[i]);if(i>0)move(i,true)}
-
-/* 畫面：格子只建立一次，之後只改角度與顏色，旋轉動畫才會生效 */
-function build(){
- angle=Array(a.length).fill(0);live=null
- grid.style.gridTemplateColumns='repeat('+n+',1fr)'
- grid.innerHTML=a.map((v,i)=>'<button onclick="move('+i+')"><svg viewBox="0 0 100 100"><path stroke="currentColor" stroke-width="11" fill="none" d="'+['M50 50V0','M50 50H100','M50 50V100','M50 50H0'].filter((_,d)=>v&(1<<d)).join(' ')+'"/>'+(i?'<circle cx="50" cy="50" r="'+((v&(v-1))?9:16)+'" stroke="currentColor" stroke-width="6" style="fill:var(--bg-main)"/>':'<circle cx="50" cy="50" r="26" style="fill:var(--power-core)"/><path style="fill:var(--bg-main)" d="M56 29L35 54H48L44 71L65 45H52Z"/>')+'</svg></button>').join('')}
-function draw(moved){
- const prev=live;live=new Set([0])
- for(let i of live)for(let d=0;d<4;d++){const j=near(i,d);if(j>=0&&j<a.length&&a[i]&(1<<d)&&a[j]&(1<<((d+2)%4)))live.add(j)}
- won=live.size===a.length
- if(won&&moved){
-  if(mode==='endless')runs++
-  if(mode==='daily'&&day>daily.last){daily={last:day,streak:daily.last===yesterday(day)?daily.streak+1:1};save('rescueDaily',JSON.stringify(daily))}}
- if(won&&mode==='level'){
-  score[k]=Math.max(score[k],Math.max(1,3-used));save('rescue20',JSON.stringify(score))
-  if(!used&&hist.length&&(!bests[k]||hist.length<bests[k])){bests[k]=hist.length;save('rescueBest',JSON.stringify(bests))}}
- ;[...grid.children].forEach((b,i)=>{
-  b.className=(live.has(i)?'on':'')+(isFixed(i)?' fixed':'')+(wall.has(i)?' wall':'')
-  b.firstChild.style.transform='rotate('+angle[i]+'deg)'
-  b.setAttribute('aria-label','格子 '+(i+1)+(live.has(i)?'，已通電':'，未通電')+(isFixed(i)?'，已鎖定':''))})
- stage.textContent=mode==='daily'?'每日挑戰 '+day.slice(4,6)+'/'+day.slice(6):mode==='endless'?'無盡模式 6×6':'第 '+(k+1)+' 關 · '+['海港住宅區','星光校園','中央商圈','雲端園區'][Math.floor(k/5)]
- record.textContent=mode==='daily'?'連勝 '+streak()+' 天':mode==='endless'?'本次過 '+runs+' 關':'最佳 '+(bests[k]?bests[k]+' 步':'—')
+/* 限時搶修與中繼模式 */
+const randomSeed=()=>1+Math.floor(Math.random()*2147483646)
+function stopRush(){clearInterval(tick);clearTimeout(pending)}
+function nextRush(){load('rush',randomSeed(),runs<3?3:4,runs<3?4:7,false)}
+const timeText=()=>'⏱ '+Math.max(0,Math.ceil((deadline-Date.now())/1000))+' 秒・最高 '+rushBest
+function startRush(){
+ stopRush();runs=0;deadline=Date.now()+60000;nextRush()
+ tick=setInterval(()=>{if(Date.now()>=deadline){stopRush();over=true;draw()}else record.textContent=mode==='rush'?timeText():mode==='daily'?'連勝 '+streak()+' 天':mode!=='level'?'本次過 '+runs+' 關':(crowns[k]?'👑 ':'')+'Par '+par+'・最佳 '+(bests[k]||'—')
  count.textContent='連線 '+live.size+' / '+a.length
  steps.textContent='操作 '+hist.length+' 步';total.textContent='⭐ '+score.reduce((x,y)=>x+y,0)+' / 60'
  const stars='★'.repeat(Math.max(1,3-used))
  msg.textContent=won?(mode==='level'?'修復成功！'+stars+'　已點亮 '+score.filter(Boolean).length+' 棟建築':mode==='daily'?'今日救援完成！連勝 '+streak()+' 天':'修復成功！繼續下一座網路'):wall.size?'紅框是防火牆，已固定在正確方向。':'點一下順時針轉 90°，從黃色閃電接通所有格子。'
- msg.className=won?'won':'';next.hidden=!won;next.textContent=mode==='endless'?'下一個隨機關卡 →':mode==='daily'?'回到主線關卡':k<19?'前往第 '+(k+2)+' 關 →':unlocked()?'進入無盡模式 →':'回到第 1 關'
+ if(mode==='rush')msg.textContent=over?'時間到！本次連過 '+runs+' 關，最高 '+rushBest+' 關':'連過 '+runs+' 關，繼續搶修！'
+ else if(mode==='relay'&&!won)msg.textContent='信號最多傳 3 格，經過金色雙環中繼器會重新充滿。'
+ share.hidden=!(mode==='daily'&&won);share.textContent='複製戰績'
+ msg.className=won?'won':'';next.hidden=mode==='rush'?!over:!won;next.textContent=mode==='rush'?'再挑戰 60 秒':mode==='relay'?'下一個中繼關卡 →':mode==='endless'?'下一個隨機關卡 →':mode==='daily'?'回到主線關卡':k<19?'前往第 '+(k+2)+' 關 →':unlocked()?'進入無盡模式 →':'回到第 1 關'
  dailyBtn.textContent='每日挑戰（連勝 '+streak()+'）';endlessBtn.textContent=unlocked()?'無盡模式':'🔒 無盡模式';endlessBtn.disabled=!unlocked()
  city.innerHTML=score.map((s,i)=>'<i class="'+(s?'lit':'')+'" style="height:'+(18+i*37%49)+'px"></i>').join('')
- levels.innerHTML=score.map((s,i)=>'<button '+(i&&!score[i-1]?'disabled':'')+' onclick="picker.close();start('+i+')">'+(i+1)+'<br><small style="font-size:9px;letter-spacing:0">'+('★'.repeat(s)||'·')+'</small></button>').join('')
+ levels.innerHTML=score.map((s,i)=>'<button '+(i&&!score[i-1]?'disabled':'')+' onclick="picker.close();start('+i+')">'+(i+1)+'<br><small style="font-size:9px;letter-spacing:0">'+('★'.repeat(s)||'·')+(crowns[i]?'👑':'')+'</small></button>').join('')
  if(moved){
-  if(won){sfx.win();celebrate()}
+  if(won){sfx.win();if(mode!=='rush')celebrate()}
   else if(prev&&[...live].some(i=>!prev.has(i)))sfx.power()}}
 
 /* 過關：城市光束與粒子 */
