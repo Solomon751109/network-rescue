@@ -1,5 +1,5 @@
 // 每次更新任何檔案，都要改這個版本號
-const VERSION = 'v2';
+const VERSION = 'v2.2';
 const PREFIX = 'network-rescue-';
 const CACHE = PREFIX + VERSION;
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png'];
